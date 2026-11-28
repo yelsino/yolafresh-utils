@@ -5,6 +5,22 @@ import { validarVentaCobro } from "../../ventas/contracts/venta-cobro.contract";
 import { assertFiscalCashPaymentRounding } from "./cash-payment-rounding.contract";
 import { calculateSaleLineGrossCents } from "../../ventas/contracts/sale-line-money";
 
+/** Preserve the charged line total when an invoice represents a historical manual charge. */
+export function fiscalV1RegisteredInvoiceUnitPriceCents(quantityMilli: number, originalUnitPriceCents: number,
+  grossTotalCents: number): number {
+  const fail = (): never => { throw new Error("FISCAL_V1_POS_LINE_AMOUNT_UNREPRESENTABLE"); };
+  if (![quantityMilli, originalUnitPriceCents, grossTotalCents].every(value => Number.isSafeInteger(value) && value > 0))
+    fail();
+  const gross = BigInt(grossTotalCents);
+  if (calculateSaleLineGrossCents({ quantityMilli, unitPriceCents: originalUnitPriceCents }) === gross)
+    return originalUnitPriceCents;
+  const quantity = BigInt(quantityMilli);
+  const unitPriceCents = Number((gross * 1000n + quantity / 2n) / quantity);
+  if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents <= 0 ||
+      calculateSaleLineGrossCents({ quantityMilli, unitPriceCents }) !== gross) fail();
+  return unitPriceCents;
+}
+
 /** Fiscal source projection. Excludes storage envelopes, images and mutable client data.
  * CouchDB callers map opaque `_id` to `id` at the adapter boundary. */
 export function fiscalV1RegisteredSaleSource(snapshot: Pick<IVentaSnapshot,

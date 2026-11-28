@@ -10,7 +10,8 @@ import { assertFiscalV1DocumentRecord, assertFiscalV1Snapshot, assertFiscalV1Sna
   type FiscalV1Snapshot, type FiscalV1TrustedPublisherKey,
   fiscalV1PreparedCreditLineEconomics, prepareFiscalCreditNote, validateFiscalSignedDocument,
   type FiscalSignedDocument, type FiscalV1PriorCreditNote } from "../contracts";
-import { assertFiscalV1RegisteredCashSaleSnapshot, fiscalV1RegisteredCashEvidenceSha256, fiscalV1RegisteredCashSaleSource, fiscalV1RegisteredSaleSource,
+import { assertFiscalV1RegisteredCashSaleSnapshot, fiscalV1RegisteredCashEvidenceSha256, fiscalV1RegisteredCashSaleSource,
+  fiscalV1RegisteredInvoiceUnitPriceCents, fiscalV1RegisteredSaleSource,
   type FiscalV1RegisteredCashEvidence } from "../contracts";
 import { resolveVentaCobro } from "../../ventas/contracts/venta-cobro.contract";
 import type { IVentaSnapshot } from "../../ventas/contracts/venta-snapshot.contract";
@@ -137,7 +138,7 @@ test("registered cash source freezes original payment, date and explicit manual/
   assert.notEqual(source.snapshotSha256, fiscalV1RegisteredSaleSource(commercial).snapshotSha256);
 });
 
-test("registered cash requires V3 even without a price adjustment and cannot masquerade as credit/factura", () => {
+test("registered cash binds both receipt types to the V3 sale source and rejects unsupported adjustments", () => {
   const { snapshot } = fixture("SUPPORTED", { documentType: "BOLETA" });
   const source = { kind: "REGISTERED_CASH_SALE" as const, snapshotId: "cash / original", snapshotSha256: HASH, cashEvidenceSha256: HASH };
   const freeze = (value: FiscalV1Snapshot): FiscalV1Snapshot => ({ ...value, snapshotSha256: fiscalV1SnapshotFingerprint(value) });
@@ -147,7 +148,20 @@ test("registered cash requires V3 even without a price adjustment and cannot mas
   assert.throws(() => assertFiscalV1Snapshot(freeze({ ...cash, paymentTerms: { kind: "CREDITO", netPendingCents: 1180,
     installments: [{ dueOn: "2026-11-01", amountCents: 1180 }] } })), /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
   const invoice = fixture().snapshot;
-  assert.throws(() => assertFiscalV1Snapshot(freeze({ ...invoice, schemaVersion: "fiscal-v1-snapshot-v3", commercialSource: source })), /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+  const registeredInvoice = freeze({ ...invoice, schemaVersion: "fiscal-v1-snapshot-v3", commercialSource: source });
+  assert.doesNotThrow(() => assertFiscalV1SnapshotForIssuance(registeredInvoice));
+  const manualInvoice = { ...registeredInvoice.decision,
+    lines: registeredInvoice.decision.lines.map(line => ({ ...line, manualGrossTotalCents: line.totalCents })) };
+  assert.throws(() => assertFiscalV1Snapshot(freeze({ ...registeredInvoice, decision: manualInvoice,
+    decisionSha256: fiscalV1CanonicalSha256(manualInvoice) })), /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+  assert.throws(() => assertFiscalV1Snapshot(freeze({ ...registeredInvoice, paymentTerms: { kind: "CREDITO",
+    netPendingCents: 1180, installments: [{ dueOn: "2026-11-01", amountCents: 1180 }] } })), /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+});
+
+test("registered invoice preserves the charged cents and uses the original unit price when it fits", () => {
+  assert.equal(fiscalV1RegisteredInvoiceUnitPriceCents(2000, 200, 450), 225);
+  assert.equal(fiscalV1RegisteredInvoiceUnitPriceCents(333, 750, 250), 750);
+  assert.throws(() => fiscalV1RegisteredInvoiceUnitPriceCents(2000, 200, 451), /LINE_AMOUNT_UNREPRESENTABLE/);
 });
 
 test("registered cash snapshot admits exact cash/manual gross/rounding and rejects fabricated financial facts", () => {

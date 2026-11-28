@@ -79,11 +79,13 @@ export function assertFiscalV1Snapshot(snapshot: FiscalV1Snapshot): void {
   const hasManualGross = snapshot.decision.lines.some(line => line.manualGrossTotalCents !== undefined);
   const rounding = snapshot.decision.cashPaymentRounding;
   const registeredCash = snapshot.commercialSource?.kind === "REGISTERED_CASH_SALE";
+  const registeredCashInvoice = registeredCash && snapshot.decision.documentType === "FACTURA" &&
+    !hasManualGross && rounding === undefined && globalDiscount === undefined;
   if (version5 !== (unregistered.length > 0) || !version5 &&
       (version4 !== (globalDiscount !== undefined) || !version4 && modern !== (hasManualGross || rounding !== undefined || registeredCash)))
     fail("FISCAL_V1_SNAPSHOT_VERSION_INVALID");
   if (modern && (!version5 || hasManualGross || rounding !== undefined || registeredCash || globalDiscount !== undefined) &&
-      (snapshot.decision.documentType !== "BOLETA" || snapshot.decision.currency !== "PEN" ||
+      ((snapshot.decision.documentType !== "BOLETA" && !registeredCashInvoice) || snapshot.decision.currency !== "PEN" ||
       snapshot.paymentTerms?.kind !== "CONTADO" || (hasManualGross || rounding !== undefined || registeredCash) &&
         snapshot.decision.lines.some(line => line.discountCents !== 0)))
     fail("FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
