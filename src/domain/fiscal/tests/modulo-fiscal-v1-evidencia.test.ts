@@ -17,6 +17,38 @@ import { resolveVentaCobro } from "../../ventas/contracts/venta-cobro.contract";
 import type { IVentaSnapshot } from "../../ventas/contracts/venta-snapshot.contract";
 import { resolveFiscalV1UnregisteredGoodsPolicy } from "../contracts";
 import { unregisteredPolicyInput } from "./unregistered-goods.fixture";
+import { assertFiscalCashPaymentRounding, fiscalCashPaymentRoundingFromCollection, fiscalV1DocumentUnitPrice,
+  fiscalSignedLineUnitPrice } from "../contracts";
+
+test("mixed rounding binds the applied digital component and rounds only the remaining cash", () => {
+  const source = { schemaVersion: 1, monto: -0.04, politicaId: "política de prueba", politicaVersion: 3,
+    paso: 0.1, moneda: "PEN", direccion: "A_FAVOR_CLIENTE", aplicacion: "EFECTIVO_MIXTO" } as const;
+  const payment = (digital: number, cash: number) => resolveVentaCobro({ totalVenta: 58.8, efectivoRecibido: cash,
+    pagosDigitales: [{ key: "pago opaco", origen: "CONFIANZA", metodoPago: "DIGITAL", montoRecibido: digital }] });
+  const round = fiscalCashPaymentRoundingFromCollection(source, payment(30, 28.8), 5884, 5880);
+  assert.deepEqual(round, { schemaVersion: 1, amountCents: -4, policyId: source.politicaId, policyVersion: 3,
+    currency: "PEN", stepCents: 10, direction: "A_FAVOR_CLIENTE", application: "EFECTIVO_MIXTO", digitalAppliedCents: 3000 });
+  assert.throws(() => assertFiscalCashPaymentRounding({ ...round, digitalAppliedCents: 3001 }, 5884, 5880));
+  assert.throws(() => assertFiscalCashPaymentRounding({ ...round, application: "EFECTIVO_TOTAL" }, 5884, 5880));
+  assert.throws(() => fiscalCashPaymentRoundingFromCollection({ ...source, aplicacion: "EFECTIVO_TOTAL" }, payment(30, 28.8), 5884, 5880));
+  const fractionalDigital = resolveVentaCobro({ totalVenta: 58.83, efectivoRecibido: 28.8,
+    pagosDigitales: [{ key: "otro pago", origen: "CONFIANZA", metodoPago: "DIGITAL", montoRecibido: 30.03 }] });
+  assert.equal(fiscalCashPaymentRoundingFromCollection({ ...source, monto: -0.01 }, fractionalDigital, 5884, 5883).amountCents, -1);
+});
+
+test("agreed price, printed reference and weight reproduce the same frozen gross", () => {
+  for (const [quantityMilli, gross, expected] of [[2286, 800, 350], [1057, 370, 350], [5714, 1600, 280]] as const) {
+    assert.deepEqual(fiscalV1DocumentUnitPrice({ quantityMilli, unitPriceCents: 400, discountCents: 0,
+      totalCents: gross, manualGrossTotalCents: gross }), { cents: expected });
+  }
+  const manual = { quantityMilli: 3000, unitPriceCents: 1500, discountCents: 0, totalCents: 100, manualGrossTotalCents: 100 };
+  const price = fiscalV1DocumentUnitPrice(manual);
+  assert.deepEqual(price, { cents: 33, decimal: "0.3333333333" });
+  assert.deepEqual(fiscalSignedLineUnitPrice({ ...manual, unitPriceCents: price.cents, quantity: "3" }), price);
+  assert.deepEqual(fiscalSignedLineUnitPrice({ ...manual, unitPriceCents: price.cents, quantity: "3.0000000000" }), price);
+  assert.deepEqual(fiscalSignedLineUnitPrice({ ...manual, unitPriceCents: 100, quantity: "1.0004" }), { cents: 100 });
+  assert.throws(() => fiscalV1DocumentUnitPrice({ ...manual, totalCents: 99 }));
+});
 
 const HASH = "a".repeat(64);
 const NOW = Date.UTC(2026, 9, 15, 14);

@@ -3,6 +3,7 @@ import { fiscalConfigurationCanonicalJson, validateFiscalTaxResolutionSource } f
 import { assertFiscalV1ProviderChannelReceipt, type FiscalV1ProviderChannelReceipt } from "./modulo-fiscal-v1-proveedor.contract";
 import type { FiscalTaxResolutionSource } from "./configuracion-fiscal.contract";
 import { assertFiscalCashPaymentRounding, type FiscalCashPaymentRounding } from "./cash-payment-rounding.contract";
+import { fiscalDocumentGrossCents, fiscalSignedLineUnitPrice } from "./fiscal-document-unit-price";
 import { assertFiscalV1GlobalDiscount, type FiscalV1GlobalDiscount } from "./global-discount.contract";
 import { assertFiscalAmazoniaLineDecisions, type FiscalAmazoniaLineDecision } from "./fiscal-amazonia-sale.contract";
 import type { FiscalBuyer, FiscalCurrency, FiscalDocumentIdentity, FiscalLineTax,
@@ -175,16 +176,6 @@ function validateQr(document: Record<string, unknown>, errors: string[]): void {
     errors.push("print.digestOutsideQr");
 }
 
-function expectedGrossCents(unitPriceCents: number, quantity: string): bigint | null {
-  if (!cents(unitPriceCents) ||
-    !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,10})?$/.test(quantity)) return null;
-  const [whole, fraction = ""] = quantity.split(".");
-  const denominator = BigInt(10) ** BigInt(fraction.length);
-  const numerator = BigInt(whole + fraction);
-  return (BigInt(unitPriceCents) * numerator * BigInt(2) + denominator) /
-    (denominator * BigInt(2));
-}
-
 function validateIdentity(value: unknown, prefix: string, errors: string[]): void {
   if (!record(value)) { errors.push(prefix.slice(0, -1)); return; }
   rejectUnknown(value, ["issuerRuc", "documentType", "series", "number"], prefix, errors);
@@ -302,13 +293,22 @@ export function validateFiscalSignedDocument(value: unknown): readonly string[] 
           !record(value.origin) || value.origin.kind !== "VENTA_V1" ||
           !record(value.identity) || value.identity.documentType !== "BOLETA" || value.currency !== "PEN"))
         errors.push(`${prefix}.manualGrossTotalCents`);
-      const expectedGross = expectedGrossCents(line.unitPriceCents as number, String(line.quantity));
+      const expectedGross = fiscalDocumentGrossCents(line.unitPriceCents as number, String(line.quantity));
       const residue = line.roundingAdjustmentCents ?? 0;
       if (!Number.isInteger(residue) || Math.abs(Number(residue)) > 1 ||
           (line.roundingAdjustmentCents !== undefined && (!record(value.origin) || value.origin.kind !== "CORRECCION")))
         errors.push(`${prefix}.roundingAdjustmentCents`);
       if (expectedGross !== null && cents(line.grossCents) &&
-        expectedGross + BigInt(Number.isInteger(residue) ? Number(residue) : 0) !== BigInt(line.grossCents)) errors.push(`${prefix}.unitPriceQuantityMismatch`);
+        expectedGross + BigInt(Number.isInteger(residue) ? Number(residue) : 0) !== BigInt(line.grossCents)) {
+        let exactManual = false;
+        if (line.manualGrossTotalCents !== undefined && line.roundingAdjustmentCents === undefined) {
+          try {
+            const price = fiscalSignedLineUnitPrice(line as unknown as FiscalDocumentLine);
+            exactManual = price.decimal !== undefined && price.cents === line.unitPriceCents;
+          } catch { /* Report the line validation error below. */ }
+        }
+        if (!exactManual) errors.push(`${prefix}.unitPriceQuantityMismatch`);
+      }
       if (!cents(line.tax.taxableBaseCents) || !cents(line.tax.taxAmountCents))
         errors.push(`${prefix}.tax.amounts`);
       if (cents(line.totalCents) && cents(line.tax.taxableBaseCents) &&
