@@ -5,6 +5,7 @@ export * from "./reglas-tributarias";
 export * from "./configuracion-tributaria";
 export * from "./comprobante-electronico.contract";
 export * from "./cash-payment-rounding.contract";
+export * from "./fiscal-document-unit-price";
 export * from "./global-discount.contract";
 export * from "./proceso-fiscal.contract";
 export * from "./configuracion-fiscal.contract";

@@ -637,7 +637,7 @@ test("ajuste cash explícito conserva las cinco líneas, el precio de catálogo 
       presentationId: `opaque presentation / ${index}`, catalogSemanticFingerprintSha256: HASH, unregisteredGood: undefined,
       unitPriceCents: index === 4 ? 1500 : amount,
       ...(index === 4 ? { manualGrossTotalCents: 100 } : {}) }));
-    const input = { sale: sale({ environment, lines, cashPaymentRounding: CASH_ROUNDING }),
+    const input: FixtureInput = { sale: sale({ environment, lines, cashPaymentRounding: CASH_ROUNDING }),
       profiles: [issuer({ environment })], rules: lines.map(line => rule(line.presentationId, "EXONERADA")),
       capabilities: [capability(["EXONERADA"], { environment })] };
     const sourceBytes = JSON.stringify(input);
@@ -659,7 +659,7 @@ test("ajuste cash explícito conserva las cinco líneas, el precio de catálogo 
   }
 });
 
-test("cash exige metadatos exactos y el resto decimal real, sin aceptar ajustes mixtos o descuentos", () => {
+test("cash exige metadatos exactos, el resto decimal real y evidencia del componente digital para mixto", () => {
   for (let remainder = 1; remainder <= 9; remainder++)
     assert.doesNotThrow(() => assertFiscalCashPaymentRounding({ ...CASH_ROUNDING, amountCents: -remainder }, 1100 + remainder, 1100));
   for (const changed of [{ schemaVersion: 2 }, { amountCents: 0 }, { amountCents: 4 }, { amountCents: -10 },
