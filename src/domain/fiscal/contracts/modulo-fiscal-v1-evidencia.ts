@@ -81,12 +81,14 @@ export function assertFiscalV1Snapshot(snapshot: FiscalV1Snapshot): void {
   const registeredCash = snapshot.commercialSource?.kind === "REGISTERED_CASH_SALE";
   const registeredCashInvoice = registeredCash && snapshot.decision.documentType === "FACTURA" &&
     !hasManualGross && rounding === undefined && globalDiscount === undefined;
+  const registeredCredit = snapshot.paymentTerms?.kind === "CREDITO" &&
+    snapshot.commercialSource?.kind === "REGISTERED_SALE" && rounding === undefined;
   if (version5 !== (unregistered.length > 0) || !version5 &&
       (version4 !== (globalDiscount !== undefined) || !version4 && modern !== (hasManualGross || rounding !== undefined || registeredCash)))
     fail("FISCAL_V1_SNAPSHOT_VERSION_INVALID");
   if (modern && (!version5 || hasManualGross || rounding !== undefined || registeredCash || globalDiscount !== undefined) &&
       ((snapshot.decision.documentType !== "BOLETA" && !registeredCashInvoice) || snapshot.decision.currency !== "PEN" ||
-      snapshot.paymentTerms?.kind !== "CONTADO" || (hasManualGross || rounding !== undefined || registeredCash) &&
+      (snapshot.paymentTerms?.kind !== "CONTADO" && !registeredCredit) || registeredCash &&
         snapshot.decision.lines.some(line => line.discountCents !== 0)))
     fail("FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
   const lineTotalCents = safeNumber(snapshot.decision.lines.reduce((sum, line) => sum + BigInt(line.totalCents), 0n));
@@ -164,7 +166,7 @@ export function assertFiscalV1Snapshot(snapshot: FiscalV1Snapshot): void {
   if (modern) assertFiscalV1BuyerForIssuance(snapshot.decision);
   if (snapshot.paymentTerms?.kind === "CREDITO") {
     const installments = snapshot.paymentTerms.installments;
-    const current = snapshot.schemaVersion === "fiscal-v1-snapshot-v2" || version5;
+    const current = snapshot.schemaVersion !== "fiscal-v1-snapshot";
     const netPending = snapshot.paymentTerms.netPendingCents;
     if (current ? !positive(netPending) || netPending > snapshot.decision.totalCents
       : netPending !== undefined) fail("FISCAL_V1_SNAPSHOT_PAYMENT_INVALID");
@@ -195,7 +197,7 @@ export function assertFiscalV1SnapshotForIssuance(snapshot: FiscalV1Snapshot): v
   // Credit identifies its debtor in the commercial account. Fiscal buyer data
   // follows the same document/amount requirements as a cash sale.
   assertFiscalV1BuyerForIssuance(snapshot.decision);
-  if (snapshot.paymentTerms.kind === "CREDITO" && !["fiscal-v1-snapshot-v2", "fiscal-v1-snapshot-v5"].includes(snapshot.schemaVersion))
+  if (snapshot.paymentTerms.kind === "CREDITO" && snapshot.schemaVersion === "fiscal-v1-snapshot")
     fail("FISCAL_V1_LEGACY_CREDIT_NOT_ADMISSIBLE");
 }
 

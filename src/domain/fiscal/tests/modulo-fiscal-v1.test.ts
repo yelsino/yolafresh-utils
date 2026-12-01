@@ -153,13 +153,15 @@ test("global allowance validates exact keys, integer limits, matching base and a
   assert.throws(() => assertFiscalV1GlobalDiscount(GLOBAL_DISCOUNT, Number.MAX_SAFE_INTEGER + 1), /GLOBAL_DISCOUNT_INVALID/);
 });
 
-test("global allowances keep existing line discounts separate and do not relax the cash/line-discount restriction", () => {
+test("global allowances keep line discounts and cash rounding separate in the monetary calculation", () => {
   const source = sale({ lines: [{ ...sale().lines[0], unitPriceCents: 125, discountCents: 10 }], globalDiscount: GLOBAL_DISCOUNT });
   const input = { sale: source, profiles: [issuer()], rules: [rule("queso", "INAFECTA")], capabilities: [capability(["INAFECTA"])] };
   const result = prepareFiscalV1Sale(input);
   assert.equal(result.lines[0].discountCents, 10); assert.equal(result.lines[0].totalCents, 115); assert.equal(result.totalCents, 105);
-  assert.throws(() => prepareFiscalV1Sale({ ...input, sale: { ...source, cashPaymentRounding: { ...CASH_ROUNDING, amountCents: -5 } } }),
-    /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+  const rounded = prepareFiscalV1Sale({ ...input, sale: { ...source,
+    cashPaymentRounding: { ...CASH_ROUNDING, amountCents: -5 } } });
+  assert.equal(rounded.lines[0].totalCents, 115);
+  assert.equal(rounded.totalCents, 100);
 });
 
 test("global allowance rejects taxable/mixed baskets and invoices without inferring regime from the RUC", () => {
@@ -675,7 +677,12 @@ test("cash exige metadatos exactos, el resto decimal real y evidencia del compon
   assert.throws(() => prepareFiscalV1Sale({ ...common, sale: { ...cashSale, documentType: "FACTURA" } }),
     /FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
   assert.throws(() => prepareFiscalV1Sale({ ...common, sale: { ...cashSale,
-    lines: [{ ...cashSale.lines[0], discountCents: 1 }] } }), /FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+    lines: [{ ...cashSale.lines[0], discountCents: 1 }] } }), /FISCAL_CASH_PAYMENT_ROUNDING_INVALID/);
+  const discounted = prepareFiscalV1Sale({ ...common, sale: { ...cashSale,
+    lines: [{ ...cashSale.lines[0], discountCents: 1 }],
+    cashPaymentRounding: { ...CASH_ROUNDING, amountCents: -3 } } });
+  assert.equal(discounted.lines[0].totalCents, 1103);
+  assert.equal(discounted.totalCents, 1100);
 });
 
 test("bruto manual exige captura positiva y sin descuento; no añade redondeo ni cambia el catálogo", () => {

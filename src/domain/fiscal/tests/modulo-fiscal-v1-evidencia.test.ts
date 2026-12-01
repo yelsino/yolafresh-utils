@@ -114,6 +114,15 @@ test("snapshot V4 binds a separate global allowance without changing legacy vers
     lines: [{ ...line, legalCategory: "GRAVADA" }] } })), /GLOBAL_DISCOUNT_UNSUPPORTED/);
   assert.throws(() => assertFiscalV1Snapshot(freeze({ ...modern, paymentTerms: { kind: "CREDITO", netPendingCents: 100,
     installments: [{ dueOn: "2026-10-16", amountCents: 100 }] } })), /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
+  const { cashPaymentRounding: _cash, ...discounted } = modern.decision;
+  const credit = freeze({ ...modern, decision: { ...discounted, totalCents: 105 },
+    commercialSource: { kind: "REGISTERED_SALE", snapshotId: "opaque original snapshot α", snapshotSha256: "c".repeat(64) },
+    paymentTerms: { kind: "CREDITO", netPendingCents: 80,
+      installments: [{ dueOn: "2026-10-16", amountCents: 80 }] } });
+  assert.doesNotThrow(() => assertFiscalV1SnapshotForIssuance(credit));
+  const { commercialSource: _source, ...unboundCredit } = credit;
+  assert.throws(() => assertFiscalV1SnapshotForIssuance(freeze(unboundCredit)),
+    /COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
   assert.throws(() => prepareFiscalV1CreditNote({ ...source, originalSnapshot: modern,
     originalDocument: { ...source.document, snapshotSha256: modern.snapshotSha256 }, priorCredits: [],
     ...source.publication } as never), /CREDIT_NOTE_COMMERCIAL_ADJUSTMENT_UNSUPPORTED/);
