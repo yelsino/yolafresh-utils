@@ -1,3 +1,4 @@
+import type { PosPolicyCatalog } from "./pos-emission-policy.contract";
 import type { ISODateString } from "../utils/dates";
 import type { CompatibleProductImage } from "./media.contract";
 import type { PoliticaEmisionEmpresa } from "./fiscal-emission-policy.contract";
@@ -172,6 +173,8 @@ export interface ConfigEmpresa {
     entornoEmision?: EntornoEmisionFiscal;
     /** Preferencia inicial por venta; nunca concede autorización de emisión. Ausente conserva MANUAL. */
     politicaEmision?: PoliticaEmisionEmpresa;
+    politicasVentaPosV1?: PosPolicyCatalog;
+    boletaObligatoriaPorPago?: boolean;
     /** Proyección exclusiva del servidor. Sin correlativos, tokens ni permisos de emisión. */
     numeracionPorEntorno?: FiscalNumberingByEnvironment;
     redondeoPago?: PoliticaRedondeoPago;

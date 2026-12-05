@@ -1,3 +1,4 @@
+import { copyPosPolicyDecision, type PosPolicyDecision } from "../../shared/kernel/pos-emission-policy.contract";
 import { CarItem, CarritoVenta, ICarritoVenta } from "./CarritoVenta";
 import { AggregateRoot } from "../../shared/base/AggregateRoot";
 import { VentaConfirmada } from "../events/VentaConfirmada";
@@ -56,6 +57,7 @@ export interface IVenta {
   observaciones?: string;
   /** Elección fiscal confirmada; ausente en ventas históricas y nunca recalculada. */
   fiscalDocumentSelection?: FiscalSaleDocumentSelection;
+  decisionPoliticaPosV1?: PosPolicyDecision;
 }
 
 export interface VentaCreateInput extends Omit<IVenta, "estado" | "condicionPago"> {
@@ -147,6 +149,7 @@ export class Venta extends AggregateRoot<string> implements IVenta {
   public readonly numeroVenta?: string;
   public readonly observaciones?: string;
   public readonly fiscalDocumentSelection?: FiscalSaleDocumentSelection;
+  public readonly decisionPoliticaPosV1?: PosPolicyDecision;
   private readonly snapshotItems?: readonly VentaSnapshotItem[];
 
   constructor(data: VentaCreateInput) {
@@ -195,6 +198,7 @@ export class Venta extends AggregateRoot<string> implements IVenta {
     this.codigoVenta = data.codigoVenta;
     this.numeroVenta = data.numeroVenta;
     this.observaciones = data.observaciones;
+    this.decisionPoliticaPosV1 = data.decisionPoliticaPosV1 === undefined ? undefined : copyPosPolicyDecision(data.decisionPoliticaPosV1, data.fiscalDocumentSelection);
     this.fiscalDocumentSelection = data.fiscalDocumentSelection === undefined
       ? undefined : copyFiscalSaleDocumentSelection(data.fiscalDocumentSelection);
     this.costoEnvio = data.costoEnvio;
@@ -266,6 +270,7 @@ export class Venta extends AggregateRoot<string> implements IVenta {
       codigoVenta: this.codigoVenta,
       numeroVenta: this.numeroVenta,
       observaciones: this.observaciones,
+      ...(this.decisionPoliticaPosV1 ? { decisionPoliticaPosV1: copyPosPolicyDecision(this.decisionPoliticaPosV1) } : {}),
       ...(this.fiscalDocumentSelection ? { fiscalDocumentSelection: copyFiscalSaleDocumentSelection(this.fiscalDocumentSelection) } : {}),
       costoEnvio: this.costoEnvio,
     };
@@ -308,6 +313,7 @@ export class Venta extends AggregateRoot<string> implements IVenta {
       total?: number;
       moneda?: MonedaEmpresa;
       fiscalDocumentSelection?: FiscalSaleDocumentSelection;
+      decisionPoliticaPosV1?: PosPolicyDecision;
     },
   ): Venta {
     const ahora = new Date();
@@ -338,6 +344,7 @@ export class Venta extends AggregateRoot<string> implements IVenta {
       total: totalFinal,
       montoRedondeo,
       moneda: options?.moneda,
+      decisionPoliticaPosV1: options?.decisionPoliticaPosV1,
       fiscalDocumentSelection: options?.fiscalDocumentSelection,
       procedencia:
         normalizarProcedenciaComercial(carritoJSON.procedencia) ??
