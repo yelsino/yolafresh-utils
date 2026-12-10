@@ -1,3 +1,4 @@
+import { copyPosPolicyDecision, type PosPolicyDecision } from "../../shared/kernel/pos-emission-policy.contract";
 import type { Cliente } from "../../personas/contracts/persons.contract";
 import {
   validarBeneficiarioEnVenta,
@@ -162,6 +163,7 @@ export interface IVentaSnapshot {
   observaciones?: string;
   /** Copia de la elección confirmada en Venta; no consulta la política de la empresa. */
   fiscalDocumentSelection?: FiscalSaleDocumentSelection;
+  decisionPoliticaPosV1?: PosPolicyDecision;
   procedencia?: ProcedenciaComercialEnum;
   cliente?: VentaSnapshotActor;
   beneficiario?: BeneficiarioCongelado;
@@ -634,6 +636,7 @@ export class VentaSnapshot implements IVentaSnapshot {
   public readonly codigoVenta?: string;
   public readonly observaciones?: string;
   public readonly fiscalDocumentSelection?: FiscalSaleDocumentSelection;
+  public readonly decisionPoliticaPosV1?: PosPolicyDecision;
   public readonly procedencia?: ProcedenciaComercialEnum;
   public readonly cliente?: VentaSnapshotActor;
   public readonly beneficiario?: BeneficiarioCongelado;
@@ -734,6 +737,7 @@ export class VentaSnapshot implements IVentaSnapshot {
     this.moneda = data.moneda;
     this.codigoVenta = safeTrim(data.codigoVenta);
     this.observaciones = data.observaciones;
+    this.decisionPoliticaPosV1 = data.decisionPoliticaPosV1 === undefined ? undefined : copyPosPolicyDecision(data.decisionPoliticaPosV1, data.fiscalDocumentSelection);
     this.fiscalDocumentSelection = data.fiscalDocumentSelection === undefined
       ? undefined : copyFiscalSaleDocumentSelection(data.fiscalDocumentSelection);
     this.procedencia = normalizarProcedenciaComercial(data.procedencia);
@@ -811,6 +815,7 @@ export class VentaSnapshot implements IVentaSnapshot {
       moneda: this.moneda,
       codigoVenta: this.codigoVenta,
       observaciones: this.observaciones,
+      ...(this.decisionPoliticaPosV1 ? { decisionPoliticaPosV1: copyPosPolicyDecision(this.decisionPoliticaPosV1) } : {}),
       ...(this.fiscalDocumentSelection ? { fiscalDocumentSelection: copyFiscalSaleDocumentSelection(this.fiscalDocumentSelection) } : {}),
       procedencia: this.procedencia,
       cliente: this.cliente ? { ...this.cliente } : undefined,
@@ -883,6 +888,7 @@ export class VentaSnapshot implements IVentaSnapshot {
       moneda: context.moneda ?? venta.moneda,
       codigoVenta: venta.codigoVenta,
       observaciones: venta.observaciones,
+      decisionPoliticaPosV1: venta.decisionPoliticaPosV1,
       fiscalDocumentSelection: venta.fiscalDocumentSelection,
       procedencia: venta.procedencia,
       cliente: mapVentaSnapshotActor(context.cliente),

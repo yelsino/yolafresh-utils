@@ -637,9 +637,6 @@ export function prepareFiscalV1Sale(input: {
   if (sale.documentType !== "BOLETA" && (sale.globalDiscount !== undefined || sale.cashPaymentRounding !== undefined ||
       sale.lines.some(line => line?.manualGrossTotalCents !== undefined)))
     fail("FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
-  if ((sale.cashPaymentRounding !== undefined || sale.lines.some(line => line?.manualGrossTotalCents !== undefined)) &&
-      sale.lines.some(line => line?.discountCents !== 0))
-    fail("FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
   if (sale.amazoniaFacts !== undefined) {
     assertFiscalAmazoniaSaleFacts(sale.amazoniaFacts);
     if (!amazonia || fiscalConfigurationCanonicalJson(amazonia.facts) !== fiscalConfigurationCanonicalJson(sale.amazoniaFacts))

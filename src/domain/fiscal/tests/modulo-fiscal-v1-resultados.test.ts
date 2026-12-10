@@ -135,6 +135,19 @@ test("boleta y nota de boleta admiten DNI sin ampliar factura a comprador DNI", 
   }
 });
 
+test("nota de crédito de boleta sin DNI conserva el QR 0/- del comprador original", () => {
+  const { buyer: _buyer, ...withoutBuyer } = binding;
+  const scoped = { ...withoutBuyer, originalDocumentType: "03" as const,
+    identity: { ...binding.identity, documentType: "07" as const, series: "BC01" } };
+  const evidence = { ...print, qrPayload: "20123456789|07|BC01|12|18.00|118.00|2026-10-19|0|-" };
+  assert.doesNotThrow(() => assertFiscalV1PrintEvidence(evidence, scoped));
+  assert.deepEqual(validateFiscalV1PrintEvidence(evidence, { ...scoped, originalDocumentType: "01" }), ["print.binding"]);
+  assert.deepEqual(validateFiscalV1PrintEvidence(evidence, { ...scoped,
+    identity: { ...scoped.identity, series: "FC01" } }), ["print.binding"]);
+  assert.ok(validateFiscalV1PrintEvidence({ ...evidence, qrPayload: evidence.qrPayload.replace(/0\|-$/, "1|12345678") },
+    scoped).includes("print.qrPayload.buyerMismatch"));
+});
+
 test("boleta anónima usa únicamente QR 0/- sin fabricar una identidad", () => {
   const { buyer: _buyer, ...withoutBuyer } = binding;
   for (const environment of ["DEMO", "PRODUCTION"] as const) {

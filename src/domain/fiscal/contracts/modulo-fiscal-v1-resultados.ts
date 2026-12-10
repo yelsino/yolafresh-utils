@@ -96,7 +96,9 @@ export function validateFiscalV1PrintEvidence(value: unknown,
   if (!record(value)) return ["print"];
   const errors: string[] = [];
   const identity = binding?.identity;
-  const anonymousBoleta = binding?.buyer === undefined && identity?.documentType === "03" &&
+  const anonymousBoleta = binding?.buyer === undefined &&
+    (identity?.documentType === "03" || identity?.documentType === "07" &&
+      binding?.originalDocumentType === "03" && /^B[A-Z0-9]{3}$/.test(identity.series)) &&
     cents(binding.totalCents) && binding.totalCents <= FISCAL_V1_ANONYMOUS_BOLETA_MAX_CENTS;
   if (!binding || !["DEMO", "PRODUCTION"].includes(binding.environment) || !identity ||
       !/^\d{11}$/.test(identity.issuerRuc) || !["01", "03", "07"].includes(identity.documentType) ||

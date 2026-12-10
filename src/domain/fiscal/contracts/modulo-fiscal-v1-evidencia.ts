@@ -9,6 +9,7 @@ import { fiscalV1CanonicalSha256, fiscalV1DecisionFingerprintMaterial,
   assertFiscalV1BuyerForIssuance } from "./modulo-fiscal-v1";
 import { assertFiscalV1OrdinaryFiscalTreatment } from "./modulo-fiscal-v1";
 import { assertFiscalV1UnregisteredGood, assertFiscalV1UnregisteredGoodsPolicy } from "./unregistered-goods";
+import { hasUnsupportedFiscalV1CreditNoteAdjustments, prorateFiscalV1CreditCents } from "./modulo-fiscal-v1-credit-economics";
 import type { FiscalV1Capability, FiscalV1SignedPublicationBundle, FiscalV1TrustedPublisherKey } from "./modulo-fiscal-v1.contract";
 import type { FiscalV1CreditNoteDraft, FiscalV1DocumentRecord, FiscalV1PreparedCreditNote,
   FiscalV1PriorCreditNote, FiscalV1Snapshot } from "./modulo-fiscal-v1-evidencia.contract";
@@ -81,12 +82,14 @@ export function assertFiscalV1Snapshot(snapshot: FiscalV1Snapshot): void {
   const registeredCash = snapshot.commercialSource?.kind === "REGISTERED_CASH_SALE";
   const registeredCashInvoice = registeredCash && snapshot.decision.documentType === "FACTURA" &&
     !hasManualGross && rounding === undefined && globalDiscount === undefined;
+  const registeredCredit = snapshot.paymentTerms?.kind === "CREDITO" &&
+    snapshot.commercialSource?.kind === "REGISTERED_SALE" && rounding === undefined;
   if (version5 !== (unregistered.length > 0) || !version5 &&
       (version4 !== (globalDiscount !== undefined) || !version4 && modern !== (hasManualGross || rounding !== undefined || registeredCash)))
     fail("FISCAL_V1_SNAPSHOT_VERSION_INVALID");
   if (modern && (!version5 || hasManualGross || rounding !== undefined || registeredCash || globalDiscount !== undefined) &&
       ((snapshot.decision.documentType !== "BOLETA" && !registeredCashInvoice) || snapshot.decision.currency !== "PEN" ||
-      snapshot.paymentTerms?.kind !== "CONTADO" || (hasManualGross || rounding !== undefined || registeredCash) &&
+      (snapshot.paymentTerms?.kind !== "CONTADO" && !registeredCredit) || registeredCash &&
         snapshot.decision.lines.some(line => line.discountCents !== 0)))
     fail("FISCAL_V1_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
   const lineTotalCents = safeNumber(snapshot.decision.lines.reduce((sum, line) => sum + BigInt(line.totalCents), 0n));
@@ -164,7 +167,7 @@ export function assertFiscalV1Snapshot(snapshot: FiscalV1Snapshot): void {
   if (modern) assertFiscalV1BuyerForIssuance(snapshot.decision);
   if (snapshot.paymentTerms?.kind === "CREDITO") {
     const installments = snapshot.paymentTerms.installments;
-    const current = snapshot.schemaVersion === "fiscal-v1-snapshot-v2" || version5;
+    const current = snapshot.schemaVersion !== "fiscal-v1-snapshot";
     const netPending = snapshot.paymentTerms.netPendingCents;
     if (current ? !positive(netPending) || netPending > snapshot.decision.totalCents
       : netPending !== undefined) fail("FISCAL_V1_SNAPSHOT_PAYMENT_INVALID");
@@ -195,7 +198,7 @@ export function assertFiscalV1SnapshotForIssuance(snapshot: FiscalV1Snapshot): v
   // Credit identifies its debtor in the commercial account. Fiscal buyer data
   // follows the same document/amount requirements as a cash sale.
   assertFiscalV1BuyerForIssuance(snapshot.decision);
-  if (snapshot.paymentTerms.kind === "CREDITO" && !["fiscal-v1-snapshot-v2", "fiscal-v1-snapshot-v5"].includes(snapshot.schemaVersion))
+  if (snapshot.paymentTerms.kind === "CREDITO" && snapshot.schemaVersion === "fiscal-v1-snapshot")
     fail("FISCAL_V1_LEGACY_CREDIT_NOT_ADMISSIBLE");
 }
 
@@ -236,6 +239,16 @@ export function assertFiscalV1DocumentRecord(document: FiscalV1DocumentRecord, s
 }
 
 /** Nunca recalcule el original con reglas actuales ni asuma que una firma prueba otorgamiento/aceptación. */
+/** Catalog 06 uses 0/- for the final consumer of a boleta without a buyer document. */
+export function fiscalV1CreditRecipientId(decision: Pick<FiscalV1Snapshot["decision"], "documentType" | "buyer">): string | undefined {
+  return decision.buyer?.documentNumber ??
+    (decision.documentType === "BOLETA" && decision.buyer === undefined ? "-" : undefined);
+}
+
+export function isFiscalV1ConsumerReturnReason(reasonCode: string): boolean {
+  return reasonCode === "06" || reasonCode === "07";
+}
+
 export function prepareFiscalV1CreditNote(input: {
   readonly draft: FiscalV1CreditNoteDraft;
   readonly originalSnapshot: FiscalV1Snapshot;
@@ -252,10 +265,7 @@ export function prepareFiscalV1CreditNote(input: {
   if (input.quantityProration !== undefined && input.quantityProration !== "CUMULATIVE" && input.quantityProration !== "LEGACY")
     fail("FISCAL_V1_CREDIT_NOTE_INVALID");
   assertFiscalV1DocumentRecord(originalDocument, originalSnapshot);
-  if (["fiscal-v1-snapshot-v3", "fiscal-v1-snapshot-v4"].includes(originalSnapshot.schemaVersion) ||
-      originalSnapshot.schemaVersion === "fiscal-v1-snapshot-v5" &&
-      (originalSnapshot.decision.globalDiscount !== undefined || originalSnapshot.decision.cashPaymentRounding !== undefined ||
-        originalSnapshot.decision.lines.some(line => line.manualGrossTotalCents !== undefined)))
+  if (hasUnsupportedFiscalV1CreditNoteAdjustments(originalSnapshot.decision))
     fail("FISCAL_V1_CREDIT_NOTE_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
   const payload = verifyFiscalV1PublicationBundle(bundle, trustedKeys, nowMs);
   if (!draft || ![draft.noteOperationId, draft.noteId, draft.tenantId, draft.issuerId,
@@ -282,7 +292,8 @@ export function prepareFiscalV1CreditNote(input: {
         !originalDocument.signedXml || !draft.originalGrant ||
         draft.originalGrant.recipientId !== draft.recipientId || !text(draft.originalGrant.evidenceRef) ||
         !cents(draft.originalGrant.grantedAtMs) || draft.originalGrant.grantedAtMs > nowMs ||
-        (original.buyer && original.buyer.documentNumber !== draft.recipientId))
+        fiscalV1CreditRecipientId(original) !== draft.recipientId ||
+        (!original.buyer && !isFiscalV1ConsumerReturnReason(draft.reasonCode)))
       fail("FISCAL_V1_CREDIT_NOTE_ORIGINAL_NOT_ELIGIBLE");
   } else fail("FISCAL_V1_CREDIT_NOTE_ORIGINAL_NOT_ELIGIBLE");
   const profiles = payload.profiles.filter(profile => profile.status === "PUBLISHED" && effective(profile, issuedOn) &&
@@ -335,13 +346,11 @@ export function prepareFiscalV1CreditNote(input: {
       const nextCents = alreadyCents + BigInt(line.creditedCents);
       if (nextQuantity > BigInt(originalLine.quantityMilli) || nextCents > BigInt(originalLine.totalCents))
         fail("FISCAL_V1_PRIOR_CREDIT_NOTE_INVALID");
-      const expected = prior.quantityProration === "CUMULATIVE"
-        ? (BigInt(originalLine.totalCents) * nextQuantity + BigInt(originalLine.quantityMilli) / 2n) /
-          BigInt(originalLine.quantityMilli) - alreadyCents
-        : nextQuantity === BigInt(originalLine.quantityMilli)
-        ? BigInt(originalLine.totalCents) - alreadyCents
-        : (BigInt(originalLine.totalCents) * BigInt(line.creditedQuantityMilli) +
-            BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli);
+      const sold = BigInt(originalLine.quantityMilli);
+      const total = BigInt(originalLine.totalCents);
+      const expected = prior.quantityProration === "CUMULATIVE" || nextQuantity === sold
+        ? prorateFiscalV1CreditCents(total, sold, nextQuantity) - alreadyCents
+        : prorateFiscalV1CreditCents(total, sold, BigInt(line.creditedQuantityMilli));
       if (BigInt(line.creditedCents) !== expected) fail("FISCAL_V1_PRIOR_CREDIT_NOTE_INVALID");
       credited.set(line.originalLineId, nextCents);
       creditedQuantities.set(line.originalLineId, nextQuantity);
@@ -360,22 +369,21 @@ export function prepareFiscalV1CreditNote(input: {
     if (alreadyCents + BigInt(line.creditCents) > BigInt(originalLine.totalCents) ||
         alreadyQuantity + BigInt(line.creditQuantityMilli) > BigInt(originalLine.quantityMilli))
       fail("FISCAL_V1_CREDIT_NOTE_EXCEEDS_REMAINING");
-    const finalQuantity = alreadyQuantity + BigInt(line.creditQuantityMilli) === BigInt(originalLine.quantityMilli);
-    const expectedCents = cumulativeProration
-      ? (BigInt(originalLine.totalCents) * (alreadyQuantity + BigInt(line.creditQuantityMilli)) +
-          BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli) - alreadyCents
-      : finalQuantity
-      ? BigInt(originalLine.totalCents) - alreadyCents
-      : (BigInt(originalLine.totalCents) * BigInt(line.creditQuantityMilli) +
-          BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli);
+    const sold = BigInt(originalLine.quantityMilli);
+    const total = BigInt(originalLine.totalCents);
+    const selected = BigInt(line.creditQuantityMilli);
+    const nextQuantity = alreadyQuantity + selected;
+    const expectedCents = cumulativeProration || nextQuantity === sold
+      ? prorateFiscalV1CreditCents(total, sold, nextQuantity) - alreadyCents
+      : prorateFiscalV1CreditCents(total, sold, selected);
     if (BigInt(line.creditCents) !== expectedCents || expectedCents <= 0n)
       fail("FISCAL_V1_CREDIT_NOTE_QUANTITY_AMOUNT_MISMATCH");
     const gross = discountedOriginalGross.get(line.originalLineId);
     let grossPortion = BigInt(line.creditCents);
     if (gross !== undefined) {
       const quantity = BigInt(originalLine.quantityMilli);
-      const previousGross = (gross * alreadyQuantity + quantity / 2n) / quantity;
-      grossPortion = (gross * (alreadyQuantity + BigInt(line.creditQuantityMilli)) + quantity / 2n) / quantity - previousGross;
+      const previousGross = prorateFiscalV1CreditCents(gross, quantity, alreadyQuantity);
+      grossPortion = prorateFiscalV1CreditCents(gross, quantity, nextQuantity) - previousGross;
       const previousDiscount = previousGross - alreadyCents;
       const discountPortion = grossPortion - BigInt(line.creditCents);
       if (previousDiscount < 0n || discountPortion < 0n ||

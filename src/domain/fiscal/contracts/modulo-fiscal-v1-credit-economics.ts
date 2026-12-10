@@ -1,9 +1,33 @@
 import { calculateSaleLineGrossCents } from "../../ventas/contracts/sale-line-money";
-import type { FiscalV1PreparedCreditNote } from "./modulo-fiscal-v1-evidencia.contract";
+import type { FiscalV1PreparedCreditNote, FiscalV1Snapshot } from "./modulo-fiscal-v1-evidencia.contract";
 
 type PreparedLine = FiscalV1PreparedCreditNote["lines"][number];
 const invalid = (): never => { throw new Error("FISCAL_V1_CREDIT_NOTE_ECONOMICS_INVALID"); };
 const cents = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+
+/** Credit preparation inherits frozen amounts. Document encoding only decides
+ * how the original snapshot is validated, never how much can be credited. */
+export function hasUnsupportedFiscalV1CreditNoteAdjustments(
+  decision: Pick<FiscalV1Snapshot["decision"], "globalDiscount" | "cashPaymentRounding"> & {
+    lines: readonly { manualGrossTotalCents?: number }[];
+  },
+): boolean {
+  return decision.globalDiscount !== undefined ||
+    decision.cashPaymentRounding !== undefined ||
+    decision.lines.some(line => line.manualGrossTotalCents !== undefined);
+}
+
+/** Rounded cumulative share of an original line. Subtract cents already
+ * credited after rounding this share so the last return closes exactly. */
+export function prorateFiscalV1CreditCents(
+  originalCents: bigint,
+  originalQuantityMilli: bigint,
+  creditedQuantityMilli: bigint,
+): bigint {
+  if (originalCents < 0n || originalQuantityMilli <= 0n ||
+      creditedQuantityMilli < 0n || creditedQuantityMilli > originalQuantityMilli) return invalid();
+  return (originalCents * creditedQuantityMilli + originalQuantityMilli / 2n) / originalQuantityMilli;
+}
 
 /** Projection of an already-authorized prepared line, NOT admission of remote
  * input. The preparation must first be revalidated against original + history.

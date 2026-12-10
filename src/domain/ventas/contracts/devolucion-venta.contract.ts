@@ -20,6 +20,23 @@ export type CreditNoteReturnReceipt = Readonly<{
   /** Damaged goods are physically discarded; the original sale already deducted stock. */
   disposition?: "DISCARDED";
 }>;
+export type CreditNoteRefundAttachment = Readonly<{
+  id: string;
+  sha256: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+}>;
+export type CreditNoteRefundRouting = Readonly<{
+  action: "ASSIGN" | "CLAIM";
+  actorId: string;
+  cashBoxId: string;
+  cashShiftId: string;
+}> | Readonly<{ action: "RELEASE"; claimId: string }>;
+export type CreditNoteRefundAssignment = Readonly<{
+  actorId: string;
+  assignedById: string;
+  assignedAt: number;
+  claim?: Readonly<{ id: string; cashBoxId: string; cashShiftId: string; deviceId?: string }>;
+}>;
 export type CreditNoteRefundConfirmation = Readonly<{
   amountCents: number;
   method: CreditNoteRefundMethod;
@@ -27,12 +44,15 @@ export type CreditNoteRefundConfirmation = Readonly<{
   cashShiftId: string;
   confirmedAt: number;
   evidenceReference?: string;
+  evidenceAttachment?: CreditNoteRefundAttachment;
+  claimId?: string;
 }>;
 /** A client request has a stable opaque identity before its first network attempt. */
 export type CreditNoteCommercialRequest = Readonly<{
   requestId: string;
   receipts: readonly CreditNoteReturnReceipt[];
   refund: CreditNoteRefundConfirmation | null;
+  routing?: CreditNoteRefundRouting;
 }>;
 export type CreditNoteCommercialMoneyFacts = Readonly<{
   clientId?: string;
@@ -81,14 +101,32 @@ export type CreditNoteCommercialOperation = Readonly<{
   batches: readonly CreditNoteCommercialBatch[];
   status: "PENDING" | "APPLYING" | "COMPLETED" | "ACTION_REQUIRED";
   lastError?: string;
+  refundAssignment?: CreditNoteRefundAssignment;
 }>;
 const opaque = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const boundedId = (value: unknown): value is string => opaque(value) && value.length <= 256;
 const cents = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+
+export function assertCreditNoteRefundAttachment(value: unknown): asserts value is CreditNoteRefundAttachment {
+  const attachment = value as CreditNoteRefundAttachment;
+  if (!attachment || !boundedId(attachment.id) || typeof attachment.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(attachment.sha256) ||
+      !["image/jpeg", "image/png", "image/webp"].includes(attachment.mimeType))
+    throw new Error("CREDIT_NOTE_REFUND_ATTACHMENT_INVALID");
+}
 
 export function assertCreditNoteCommercialRequest(raw: unknown): asserts raw is CreditNoteCommercialRequest {
   const value = raw as CreditNoteCommercialRequest;
   if (!value || !opaque(value.requestId) || !Array.isArray(value.receipts) || value.receipts.length > 256)
     throw new Error("CREDIT_NOTE_RETURN_REQUEST_INVALID");
+  if (value.routing !== undefined) {
+    const routing = value.routing;
+    if (!routing || value.refund !== null || value.receipts.length || !boundedId(value.requestId) ||
+        (routing.action === "RELEASE" ? !boundedId(routing.claimId) :
+          !["ASSIGN", "CLAIM"].includes(routing.action) ||
+          ![routing.actorId, routing.cashBoxId, routing.cashShiftId].every(boundedId)))
+      throw new Error("CREDIT_NOTE_REFUND_ROUTING_INVALID");
+  }
   for (const receipt of value.receipts) {
     if (!receipt || !opaque(receipt.originalLineId) || !["SELLABLE", "DAMAGED"].includes(receipt.condition))
       throw new Error("CREDIT_NOTE_RETURN_RECEIPT_INVALID");
@@ -104,8 +142,15 @@ export function assertCreditNoteCommercialRequest(raw: unknown): asserts raw is 
       !["EFECTIVO", "DIGITAL", "TARJETA"].includes(refund.method) ||
       !opaque(refund.cashBoxId) || !opaque(refund.cashShiftId) ||
       !Number.isSafeInteger(refund.confirmedAt) || refund.confirmedAt <= 0 ||
-      (refund.method !== "EFECTIVO" && !opaque(refund.evidenceReference)))
+      (refund.claimId !== undefined && !boundedId(refund.claimId)) ||
+      (refund.evidenceReference !== undefined && !boundedId(refund.evidenceReference)) ||
+      (refund.method !== "EFECTIVO" && !refund.evidenceReference && !refund.evidenceAttachment))
     throw new Error("CREDIT_NOTE_REFUND_CONFIRMATION_REQUIRED");
+  if (refund.evidenceAttachment !== undefined) {
+    if (refund.method === "EFECTIVO" || refund.evidenceReference !== undefined)
+      throw new Error("CREDIT_NOTE_REFUND_EVIDENCE_AMBIGUOUS");
+    assertCreditNoteRefundAttachment(refund.evidenceAttachment);
+  }
 }
 
 /** Includes reserved batches: an ambiguous cash response must never release entitlement. */
@@ -137,6 +182,13 @@ export function assertCreditNoteCommercialOperation(raw: unknown): asserts raw i
       !Number.isSafeInteger(value.createdAt) || !Number.isSafeInteger(value.updatedAt) || value.updatedAt < value.createdAt)
     throw new Error("CREDIT_NOTE_RETURN_OPERATION_INVALID");
   const facts = value.moneyFacts;
+  const assignment = value.refundAssignment;
+  if (assignment !== undefined && (!assignment || !boundedId(assignment.actorId) || !boundedId(assignment.assignedById) ||
+      !Number.isSafeInteger(assignment.assignedAt) || assignment.assignedAt < value.createdAt ||
+      assignment.assignedAt > value.updatedAt || (assignment.claim !== undefined &&
+        (!assignment.claim || ![assignment.claim.id, assignment.claim.cashBoxId, assignment.claim.cashShiftId].every(boundedId) ||
+          (assignment.claim.deviceId !== undefined && !boundedId(assignment.claim.deviceId))))))
+    throw new Error("CREDIT_NOTE_REFUND_ASSIGNMENT_INVALID");
   if (!facts || ![facts.outstandingDebtCents, facts.refundablePaidCents,
       facts.appliedCustomerBalanceCents, facts.unverifiedCents].every(cents) ||
       value.debtReductionCents > facts.outstandingDebtCents || value.customerBalanceRestoreCents > facts.appliedCustomerBalanceCents ||
@@ -152,7 +204,7 @@ export function assertCreditNoteCommercialOperation(raw: unknown): asserts raw i
   const requests = new Set<string>(); const identities = new Set<string>();
   for (const batch of value.batches) {
     assertCreditNoteCommercialRequest(batch.request);
-    if (requests.has(batch.request.requestId) || !opaque(batch.requestFingerprint) || !opaque(batch.actorId) ||
+    if (batch.request.routing !== undefined || requests.has(batch.request.requestId) || !opaque(batch.requestFingerprint) || !opaque(batch.actorId) ||
         !Number.isSafeInteger(batch.createdAt) || !["PENDING", "DONE"].includes(batch.stock) ||
         !["PENDING", "DONE"].includes(batch.refund) || !Array.isArray(batch.stockIdentities) ||
         batch.stockIdentities.length !== batch.request.receipts.length ||
