@@ -54,7 +54,9 @@ export interface FiscalV1PrintEvidenceBinding {
   readonly currency: "PEN";
   readonly totalCents: number;
   readonly taxCents: number;
-  /** Omitted only for an unidentified final-consumer boleta of up to S/700. */
+  /** Type of the verified original for a credit note. */
+  readonly originalDocumentType?: "01" | "03";
+  /** Omitted for an eligible final-consumer boleta or a note against that boleta. */
   readonly buyer?: { readonly documentType: "RUC" | "DNI"; readonly documentNumber: string };
   readonly signedXmlSha256: string;
 }

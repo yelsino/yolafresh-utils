@@ -74,6 +74,7 @@ export const AUTH_ROLE_DEFINITIONS: Readonly<
     grants: [
       "ventas:venta:crear",
       "ventas:venta:ver",
+      "fiscal:documento:ver",
       "ventas:cliente:asignar",
       "caja:turno:abrir",
       "caja:turno:cerrar",

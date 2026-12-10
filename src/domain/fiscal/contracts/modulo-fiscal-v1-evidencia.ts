@@ -238,6 +238,16 @@ export function assertFiscalV1DocumentRecord(document: FiscalV1DocumentRecord, s
 }
 
 /** Nunca recalcule el original con reglas actuales ni asuma que una firma prueba otorgamiento/aceptación. */
+/** Catalog 06 uses 0/- for the final consumer of a boleta without a buyer document. */
+export function fiscalV1CreditRecipientId(decision: Pick<FiscalV1Snapshot["decision"], "documentType" | "buyer">): string | undefined {
+  return decision.buyer?.documentNumber ??
+    (decision.documentType === "BOLETA" && decision.buyer === undefined ? "-" : undefined);
+}
+
+export function isFiscalV1ConsumerReturnReason(reasonCode: string): boolean {
+  return reasonCode === "06" || reasonCode === "07";
+}
+
 export function prepareFiscalV1CreditNote(input: {
   readonly draft: FiscalV1CreditNoteDraft;
   readonly originalSnapshot: FiscalV1Snapshot;
@@ -284,7 +294,8 @@ export function prepareFiscalV1CreditNote(input: {
         !originalDocument.signedXml || !draft.originalGrant ||
         draft.originalGrant.recipientId !== draft.recipientId || !text(draft.originalGrant.evidenceRef) ||
         !cents(draft.originalGrant.grantedAtMs) || draft.originalGrant.grantedAtMs > nowMs ||
-        (original.buyer && original.buyer.documentNumber !== draft.recipientId))
+        fiscalV1CreditRecipientId(original) !== draft.recipientId ||
+        (!original.buyer && !isFiscalV1ConsumerReturnReason(draft.reasonCode)))
       fail("FISCAL_V1_CREDIT_NOTE_ORIGINAL_NOT_ELIGIBLE");
   } else fail("FISCAL_V1_CREDIT_NOTE_ORIGINAL_NOT_ELIGIBLE");
   const profiles = payload.profiles.filter(profile => profile.status === "PUBLISHED" && effective(profile, issuedOn) &&
