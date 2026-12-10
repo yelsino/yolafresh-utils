@@ -376,6 +376,26 @@ test("nota regional conserva fundamento y tasa ordinaria aunque no exista autori
       lines: [{ originalLineId: "line-1", creditedQuantityMilli: 3000, creditedCents: 300 }] }] }), /EXCEEDS_REMAINING/);
 });
 
+test("una factura regional emitida después de registrar el cobro usa los mismos importes en la nota", () => {
+  const { snapshot, document, draft, publication } = regionalNoteFixture();
+  const material: FiscalV1Snapshot = { ...snapshot, schemaVersion: "fiscal-v1-snapshot-v3",
+    commercialSource: { kind: "REGISTERED_CASH_SALE", snapshotId: "venta registrada / evidencia",
+      snapshotSha256: HASH, cashEvidenceSha256: HASH } };
+  const registered = { ...material, snapshotSha256: fiscalV1SnapshotFingerprint(material) };
+  const before = structuredClone(registered);
+  const full = { ...draft, reasonCode: "06",
+    lines: snapshot.decision.lines.map(line => ({ originalLineId: line.lineId,
+      creditQuantityMilli: line.quantityMilli, creditCents: line.totalCents })) };
+  const atCheckout = prepareFiscalV1CreditNote({ draft: full, originalSnapshot: snapshot,
+    originalDocument: document, priorCredits: [], ...publication });
+  const afterCheckout = prepareFiscalV1CreditNote({ draft: { ...full, originalSnapshotSha256: registered.snapshotSha256 },
+    originalSnapshot: registered, originalDocument: { ...document, snapshotSha256: registered.snapshotSha256 },
+    priorCredits: [], ...publication });
+  assert.equal(afterCheckout.totalCents, registered.decision.totalCents);
+  assert.deepEqual(afterCheckout.lines, atCheckout.lines);
+  assert.deepEqual(registered, before);
+});
+
 test("devolución final absorbe el céntimo residual sin crear descuentos ni alterar el original", () => {
   const { draft, snapshot, document, publication } = regionalNoteFixture();
   const decision = { ...snapshot.decision, lines: [{ ...snapshot.decision.lines[0], quantityMilli: 3000,

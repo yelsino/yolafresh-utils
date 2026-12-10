@@ -9,6 +9,7 @@ import { fiscalV1CanonicalSha256, fiscalV1DecisionFingerprintMaterial,
   assertFiscalV1BuyerForIssuance } from "./modulo-fiscal-v1";
 import { assertFiscalV1OrdinaryFiscalTreatment } from "./modulo-fiscal-v1";
 import { assertFiscalV1UnregisteredGood, assertFiscalV1UnregisteredGoodsPolicy } from "./unregistered-goods";
+import { hasUnsupportedFiscalV1CreditNoteAdjustments, prorateFiscalV1CreditCents } from "./modulo-fiscal-v1-credit-economics";
 import type { FiscalV1Capability, FiscalV1SignedPublicationBundle, FiscalV1TrustedPublisherKey } from "./modulo-fiscal-v1.contract";
 import type { FiscalV1CreditNoteDraft, FiscalV1DocumentRecord, FiscalV1PreparedCreditNote,
   FiscalV1PriorCreditNote, FiscalV1Snapshot } from "./modulo-fiscal-v1-evidencia.contract";
@@ -264,10 +265,7 @@ export function prepareFiscalV1CreditNote(input: {
   if (input.quantityProration !== undefined && input.quantityProration !== "CUMULATIVE" && input.quantityProration !== "LEGACY")
     fail("FISCAL_V1_CREDIT_NOTE_INVALID");
   assertFiscalV1DocumentRecord(originalDocument, originalSnapshot);
-  if (["fiscal-v1-snapshot-v3", "fiscal-v1-snapshot-v4"].includes(originalSnapshot.schemaVersion) ||
-      originalSnapshot.schemaVersion === "fiscal-v1-snapshot-v5" &&
-      (originalSnapshot.decision.globalDiscount !== undefined || originalSnapshot.decision.cashPaymentRounding !== undefined ||
-        originalSnapshot.decision.lines.some(line => line.manualGrossTotalCents !== undefined)))
+  if (hasUnsupportedFiscalV1CreditNoteAdjustments(originalSnapshot.decision))
     fail("FISCAL_V1_CREDIT_NOTE_COMMERCIAL_ADJUSTMENT_UNSUPPORTED");
   const payload = verifyFiscalV1PublicationBundle(bundle, trustedKeys, nowMs);
   if (!draft || ![draft.noteOperationId, draft.noteId, draft.tenantId, draft.issuerId,
@@ -348,13 +346,11 @@ export function prepareFiscalV1CreditNote(input: {
       const nextCents = alreadyCents + BigInt(line.creditedCents);
       if (nextQuantity > BigInt(originalLine.quantityMilli) || nextCents > BigInt(originalLine.totalCents))
         fail("FISCAL_V1_PRIOR_CREDIT_NOTE_INVALID");
-      const expected = prior.quantityProration === "CUMULATIVE"
-        ? (BigInt(originalLine.totalCents) * nextQuantity + BigInt(originalLine.quantityMilli) / 2n) /
-          BigInt(originalLine.quantityMilli) - alreadyCents
-        : nextQuantity === BigInt(originalLine.quantityMilli)
-        ? BigInt(originalLine.totalCents) - alreadyCents
-        : (BigInt(originalLine.totalCents) * BigInt(line.creditedQuantityMilli) +
-            BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli);
+      const sold = BigInt(originalLine.quantityMilli);
+      const total = BigInt(originalLine.totalCents);
+      const expected = prior.quantityProration === "CUMULATIVE" || nextQuantity === sold
+        ? prorateFiscalV1CreditCents(total, sold, nextQuantity) - alreadyCents
+        : prorateFiscalV1CreditCents(total, sold, BigInt(line.creditedQuantityMilli));
       if (BigInt(line.creditedCents) !== expected) fail("FISCAL_V1_PRIOR_CREDIT_NOTE_INVALID");
       credited.set(line.originalLineId, nextCents);
       creditedQuantities.set(line.originalLineId, nextQuantity);
@@ -373,22 +369,21 @@ export function prepareFiscalV1CreditNote(input: {
     if (alreadyCents + BigInt(line.creditCents) > BigInt(originalLine.totalCents) ||
         alreadyQuantity + BigInt(line.creditQuantityMilli) > BigInt(originalLine.quantityMilli))
       fail("FISCAL_V1_CREDIT_NOTE_EXCEEDS_REMAINING");
-    const finalQuantity = alreadyQuantity + BigInt(line.creditQuantityMilli) === BigInt(originalLine.quantityMilli);
-    const expectedCents = cumulativeProration
-      ? (BigInt(originalLine.totalCents) * (alreadyQuantity + BigInt(line.creditQuantityMilli)) +
-          BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli) - alreadyCents
-      : finalQuantity
-      ? BigInt(originalLine.totalCents) - alreadyCents
-      : (BigInt(originalLine.totalCents) * BigInt(line.creditQuantityMilli) +
-          BigInt(originalLine.quantityMilli) / 2n) / BigInt(originalLine.quantityMilli);
+    const sold = BigInt(originalLine.quantityMilli);
+    const total = BigInt(originalLine.totalCents);
+    const selected = BigInt(line.creditQuantityMilli);
+    const nextQuantity = alreadyQuantity + selected;
+    const expectedCents = cumulativeProration || nextQuantity === sold
+      ? prorateFiscalV1CreditCents(total, sold, nextQuantity) - alreadyCents
+      : prorateFiscalV1CreditCents(total, sold, selected);
     if (BigInt(line.creditCents) !== expectedCents || expectedCents <= 0n)
       fail("FISCAL_V1_CREDIT_NOTE_QUANTITY_AMOUNT_MISMATCH");
     const gross = discountedOriginalGross.get(line.originalLineId);
     let grossPortion = BigInt(line.creditCents);
     if (gross !== undefined) {
       const quantity = BigInt(originalLine.quantityMilli);
-      const previousGross = (gross * alreadyQuantity + quantity / 2n) / quantity;
-      grossPortion = (gross * (alreadyQuantity + BigInt(line.creditQuantityMilli)) + quantity / 2n) / quantity - previousGross;
+      const previousGross = prorateFiscalV1CreditCents(gross, quantity, alreadyQuantity);
+      grossPortion = prorateFiscalV1CreditCents(gross, quantity, nextQuantity) - previousGross;
       const previousDiscount = previousGross - alreadyCents;
       const discountPortion = grossPortion - BigInt(line.creditCents);
       if (previousDiscount < 0n || discountPortion < 0n ||
