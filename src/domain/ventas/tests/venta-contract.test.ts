@@ -1076,3 +1076,19 @@ test("VentaSnapshot acepta legado sin oferta y rechaza presentación contradicto
     total: 10,
   }), /presentacionId debe coincidir/);
 });
+
+test("VentaSnapshot conserva el vencimiento como fecha civil opcional", () => {
+  const base = {
+    id: " instantánea / α ",
+    ventaId: " venta / β ",
+    createdAt: 1,
+    items: [buildSnapshotItem()],
+    subtotal: 10,
+    impuesto: 0,
+    total: 10,
+  };
+  assert.equal(new VentaSnapshot(base).toJSON().creditDueOn, undefined);
+  const snapshot = new VentaSnapshot({ ...base, creditDueOn: "2028-02-29" });
+  assert.equal(VentaSnapshot.fromJSON(snapshot.toJSON()).creditDueOn, "2028-02-29");
+  assert.throws(() => new VentaSnapshot({ ...base, creditDueOn: "2026-02-29" }), /creditDueOn/);
+});

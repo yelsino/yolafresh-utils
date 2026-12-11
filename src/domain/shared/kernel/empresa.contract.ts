@@ -212,6 +212,8 @@ export interface ConfigEmpresa {
   sistema: {
     zonaHoraria: string;
     formatoFecha: string;
+    /** Plazo comercial sugerido para nuevas ventas a crédito, en días calendario. */
+    ventasCredito?: { plazoPagoDias: number };
   };
 
   updatedAt: ISODateString;

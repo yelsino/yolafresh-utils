@@ -7,6 +7,7 @@ import {
 import type { IUsuario } from "../../personas/contracts/usuario.contract";
 import type { ActorInventarioSnapshot } from "../../inventario/contracts/inventory-quantity.contract";
 import {
+  CondicionPagoVenta,
   normalizarProcedenciaComercial,
   ProcedenciaComercialEnum,
   VentaState,
@@ -174,6 +175,8 @@ export interface IVentaSnapshot {
   planInventarioV2?: VentaInventoryPlan;
   /** Cobro confirmado al crear el snapshot; ausente en documentos históricos. */
   cobro?: VentaCobroSnapshot;
+  /** Vencimiento comercial acordado para la venta a crédito, en YYYY-MM-DD. */
+  creditDueOn?: string;
 }
 
 export interface VentaSnapshotBuildContext {
@@ -189,6 +192,7 @@ export interface VentaSnapshotBuildContext {
   almacenOrigenId?: string;
   planInventarioV2?: VentaInventoryPlan;
   cobro?: VentaCobroSnapshot;
+  creditDueOn?: string;
 }
 
 export interface VentaSnapshotCreateInput extends Omit<IVentaSnapshot, "type"> {
@@ -644,6 +648,7 @@ export class VentaSnapshot implements IVentaSnapshot {
   public readonly almacenOrigenId?: string;
   public readonly planInventarioV2?: VentaInventoryPlan;
   public readonly cobro?: VentaCobroSnapshot;
+  public readonly creditDueOn?: string;
 
   constructor(data: VentaSnapshotCreateInput) {
     if (data.cobro !== undefined) {
@@ -737,6 +742,7 @@ export class VentaSnapshot implements IVentaSnapshot {
     this.moneda = data.moneda;
     this.codigoVenta = safeTrim(data.codigoVenta);
     this.observaciones = data.observaciones;
+    this.creditDueOn = data.creditDueOn;
     this.decisionPoliticaPosV1 = data.decisionPoliticaPosV1 === undefined ? undefined : copyPosPolicyDecision(data.decisionPoliticaPosV1, data.fiscalDocumentSelection);
     this.fiscalDocumentSelection = data.fiscalDocumentSelection === undefined
       ? undefined : copyFiscalSaleDocumentSelection(data.fiscalDocumentSelection);
@@ -815,6 +821,7 @@ export class VentaSnapshot implements IVentaSnapshot {
       moneda: this.moneda,
       codigoVenta: this.codigoVenta,
       observaciones: this.observaciones,
+      ...(this.creditDueOn !== undefined ? { creditDueOn: this.creditDueOn } : {}),
       ...(this.decisionPoliticaPosV1 ? { decisionPoliticaPosV1: copyPosPolicyDecision(this.decisionPoliticaPosV1) } : {}),
       ...(this.fiscalDocumentSelection ? { fiscalDocumentSelection: copyFiscalSaleDocumentSelection(this.fiscalDocumentSelection) } : {}),
       procedencia: this.procedencia,
@@ -897,6 +904,7 @@ export class VentaSnapshot implements IVentaSnapshot {
       almacenOrigenId: safeTrim(context.almacenOrigenId),
       planInventarioV2: context.planInventarioV2,
       cobro: context.cobro,
+      creditDueOn: venta.condicionPago === CondicionPagoVenta.CREDITO ? context.creditDueOn : undefined,
     });
   }
 
@@ -917,6 +925,14 @@ export class VentaSnapshot implements IVentaSnapshot {
     data: Partial<IVentaSnapshot>,
   ): { valida: boolean; errores: string[] } {
     const errores: string[] = [];
+
+    if (data.creditDueOn !== undefined) {
+      const day = data.creditDueOn;
+      const date = typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day)
+        ? new Date(`${day}T00:00:00.000Z`) : null;
+      if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day)
+        errores.push("VentaSnapshot.creditDueOn debe ser una fecha civil YYYY-MM-DD");
+    }
 
     if (data.fiscalDocumentSelection !== undefined) {
       try { assertFiscalSaleDocumentSelection(data.fiscalDocumentSelection); }
