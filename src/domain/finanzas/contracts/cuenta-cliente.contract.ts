@@ -127,7 +127,109 @@ export type EstadoRecepcionCobroCliente =
   | "RECHAZADO"
   | "ANULADO";
 
+export type ReciboDigitalCobro = {
+  pagoId: string;
+  proveedor: string;
+  monto: number;
+};
+
+export type CapturaCobroCliente =
+  | { version: 1; medio: "EFECTIVO"; recibido: number; vuelto: number }
+  | { version: 1; medio: "DIGITAL"; recibos: ReciboDigitalCobro[] };
+
+function centimosCaptura(value: unknown, allowZero = false): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    (!allowZero && value === 0) ||
+    !Number.isSafeInteger(Math.round(value * 100)) ||
+    Math.round(value * 100) / 100 !== value
+  )
+    throw new Error("cobro_captura_monto_invalido");
+  return Math.round(value * 100);
+}
+
+/** Valida el bruto declarado contra el neto liquidado. Nunca infiere un medio. */
+export function validarCapturaCobroCliente(
+  raw: unknown,
+  metodo: string,
+  neto: number,
+  aplicado: number,
+): CapturaCobroCliente {
+  const data = raw as CapturaCobroCliente;
+  const cents = centimosCaptura(neto);
+  if (
+    data?.version !== 1 ||
+    data.medio !== metodo ||
+    cents !== centimosCaptura(aplicado)
+  ) {
+    throw new Error("cobro_captura_incompatible");
+  }
+  if (data.medio === "EFECTIVO") {
+    if (
+      centimosCaptura(data.recibido) - centimosCaptura(data.vuelto, true) !==
+      cents
+    )
+      throw new Error("cobro_captura_vuelto_invalido");
+    return {
+      version: 1,
+      medio: "EFECTIVO",
+      recibido: data.recibido,
+      vuelto: data.vuelto,
+    };
+  }
+  if (
+    data.medio !== "DIGITAL" ||
+    !Array.isArray(data.recibos) ||
+    !data.recibos.length
+  )
+    throw new Error("cobro_captura_recibos_requeridos");
+  const ids = new Set<string>();
+  let sum = 0;
+  const recibos = data.recibos
+    .map((r) => {
+      if (
+        typeof r?.pagoId !== "string" ||
+        !r.pagoId.trim() ||
+        ids.has(r.pagoId) ||
+        typeof r.proveedor !== "string" ||
+        !r.proveedor.trim()
+      )
+        throw new Error("cobro_captura_recibo_invalido");
+      ids.add(r.pagoId);
+      sum += centimosCaptura(r.monto);
+      return { pagoId: r.pagoId, proveedor: r.proveedor, monto: r.monto };
+    })
+    .sort((a, b) => (a.pagoId < b.pagoId ? -1 : a.pagoId > b.pagoId ? 1 : 0));
+  if (sum !== cents) throw new Error("cobro_captura_digital_no_cuadra");
+  return { version: 1, medio: "DIGITAL", recibos };
+}
+
+export function validarCapturasPlanCobro(
+  plan: PlanEjecucionCobroCliente,
+): void {
+  const dinero = plan.componentes.filter(
+    (c): c is ComponenteDineroNuevoPlanEjecucionCobroCliente =>
+      c.tipo === "DINERO_NUEVO",
+  );
+  if (!dinero.some((c) => c.captura !== undefined)) return;
+  const medios = new Set<string>();
+  for (const c of dinero) {
+    if (medios.has(c.metodoPago))
+      throw new Error("cobro_captura_medio_duplicado");
+    medios.add(c.metodoPago);
+    validarCapturaCobroCliente(
+      c.captura,
+      c.metodoPago,
+      c.montoRecibidoEsperado,
+      c.montoAplicadoEsperado,
+    );
+  }
+}
+
 export interface RecepcionCobroCliente {
+  captura?: CapturaCobroCliente;
   id: string;
   /** Opcional unicamente para leer recepciones historicas. */
   ejecucionCobroId?: EjecucionCobroClienteId;
@@ -270,6 +372,8 @@ export interface CustodiaEsperadaCobroCliente {
 }
 
 export interface ComponenteDineroNuevoPlanEjecucionCobroCliente extends ComponentePlanEjecucionCobroClienteBase {
+  /** Versión explícita de la recepción. El importe del movimiento siempre es neto. */
+  captura?: CapturaCobroCliente;
   tipo: "DINERO_NUEVO";
   metodoPago: MetodoPago;
   /** Dinero recibido; puede superar lo aplicado y generar saldo a favor. */
@@ -471,6 +575,7 @@ export function canonicalizarCustodiaEsperadaCobroCliente(
 export function canonicalizarPlanEjecucionCobroCliente(
   plan: PlanEjecucionCobroCliente,
 ): PlanEjecucionCobroCliente {
+  validarCapturasPlanCobro(plan);
   const componentes = plan.componentes
     .map((componente): ComponentePlanEjecucionCobroCliente => {
       const creditos = canonicalizarCreditosPlanEjecucionCobroCliente(
@@ -489,6 +594,10 @@ export function canonicalizarPlanEjecucionCobroCliente(
             tipo: "DINERO_NUEVO",
             ...base,
             metodoPago: componente.metodoPago,
+            ...(componente.captura ? { captura: validarCapturaCobroCliente(
+              componente.captura, componente.metodoPago, componente.montoRecibidoEsperado,
+              componente.montoAplicadoEsperado,
+            ) } : {}),
             montoRecibidoEsperado: normalizarMontoACentimos(
               componente.montoRecibidoEsperado,
             ),
