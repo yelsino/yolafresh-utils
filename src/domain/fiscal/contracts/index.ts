@@ -28,6 +28,7 @@ export * from "./modulo-fiscal-v1";
 export * from "./modulo-fiscal-v1-evidencia.contract";
 export * from "./modulo-fiscal-v1-evidencia";
 export * from "./modulo-fiscal-v1-credit-economics";
+export * from "./modulo-fiscal-v1-return-allocation";
 export * from "./fiscal-registered-sale";
 export * from "./modulo-fiscal-v1-resultados.contract";
 export * from "./modulo-fiscal-v1-resultados";
