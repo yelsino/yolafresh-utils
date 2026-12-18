@@ -18,6 +18,18 @@ const recibos = [
   { pagoId: "Δ", proveedor: "PLIN", monto: 70 },
 ];
 const digital = { version: 1 as const, medio: "DIGITAL" as const, recibos };
+test("El origen declarado y la evidencia son parte de la identidad, sin suplantar al banco", () => {
+  const base = { pagoId: "Ω / opaco", proveedor: "OTRO", monto: 150 };
+  const trusted = { ...base, declaracion: { tipo: "CONFIAR" as const } };
+  const proof = { ...base, declaracion: { tipo: "EVIDENCIA" as const, evidenciaId: "foto / Δ" } };
+  const canonical = (r: typeof base) => serialize({ ...digital, recibos: [r] });
+  assert.notEqual(canonical(trusted), canonical(base));
+  assert.notEqual(canonical(trusted), canonical(proof));
+  assert.throws(() => canonical({ ...trusted, proveedor: "YAPE" }));
+  assert.throws(() => serialize({ ...digital, recibos: [
+    { ...proof, monto: 75 }, { ...proof, pagoId: "otro", monto: 75 },
+  ] }));
+});
 const component = (captura: CapturaCobroCliente) => ({
   tipo: "DINERO_NUEVO" as const,
   metodoPago: captura.medio,

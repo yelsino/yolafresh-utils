@@ -131,6 +131,8 @@ export type ReciboDigitalCobro = {
   pagoId: string;
   proveedor: string;
   monto: number;
+  /** Si está presente, el operador declaró el pago. No hay una captura bancaria que reservar. */
+  declaracion?: { tipo: "CONFIAR" } | { tipo: "EVIDENCIA"; evidenciaId: string };
 };
 
 export type CapturaCobroCliente =
@@ -186,6 +188,7 @@ export function validarCapturaCobroCliente(
   )
     throw new Error("cobro_captura_recibos_requeridos");
   const ids = new Set<string>();
+  const adjuntos = new Set<string>();
   let sum = 0;
   const recibos = data.recibos
     .map((r) => {
@@ -199,7 +202,18 @@ export function validarCapturaCobroCliente(
         throw new Error("cobro_captura_recibo_invalido");
       ids.add(r.pagoId);
       sum += centimosCaptura(r.monto);
-      return { pagoId: r.pagoId, proveedor: r.proveedor, monto: r.monto };
+      const base = { pagoId: r.pagoId, proveedor: r.proveedor, monto: r.monto };
+      const d = r.declaracion;
+      if (d === undefined) return base;
+      if (r.proveedor !== "OTRO" || !d)
+        throw new Error("cobro_captura_declaracion_invalida");
+      if (d.tipo === "CONFIAR" && Object.keys(d).length === 1)
+        return { ...base, declaracion: { tipo: "CONFIAR" as const } };
+      if (d.tipo !== "EVIDENCIA" || typeof d.evidenciaId !== "string" ||
+          !d.evidenciaId.trim() || adjuntos.has(d.evidenciaId) || Object.keys(d).length !== 2)
+        throw new Error("cobro_captura_declaracion_invalida");
+      adjuntos.add(d.evidenciaId);
+      return { ...base, declaracion: { tipo: "EVIDENCIA" as const, evidenciaId: d.evidenciaId } };
     })
     .sort((a, b) => (a.pagoId < b.pagoId ? -1 : a.pagoId > b.pagoId ? 1 : 0));
   if (sum !== cents) throw new Error("cobro_captura_digital_no_cuadra");
